@@ -1,7 +1,8 @@
-// A chest with an endless supply of everything you've found yourself.
+// A chest with an endless supply of every item in the game.
 //
-// What's open: the game notes every item the first time you get it (that's what fills the almanac). Only
-// items on that list can be taken, so the chest itself never adds anything new to it.
+// What a copy is not: a find. The game notes every item the first time you get it (that fills the almanac),
+// and the museum achievements are about finding things yourself. So taking something you haven't found yet
+// leaves that note empty, and the museum only accepts copies of things you've found.
 //
 // What a copy is worth: nothing. Each copy carries a mark in a field the game keeps for coins and leaves
 // empty on every other item. The game saves that field and never stacks items that differ in it, so copies
@@ -17,13 +18,17 @@ function itemchest_rt() {
             index: undefined,      // every item sorted into categories, worked out once
             dishes: undefined,     // item -> cooking challenge that asks for it
             watch: undefined,
-            watched: undefined,    // the inventory being watched; loading a save makes a new one
+            watched: undefined,    // the inventories being watched; loading a save makes new ones
+            found: undefined,      // item -> found by yourself, never because of a copy
+            unfound: [],           // items you carry copies of without having found them
+            museum: undefined,     // the donation window that's been looked at
             amount: 1,
             page: "",              // last open category
             book: undefined,
             button: undefined,
             pressed: false,
             has: itemchest_has,    // for other mods: can this item be taken right now?
+            is_found: itemchest_is_found,      // and: have you found it yourself?
         };
     }
     return global.__itemchest;
@@ -32,6 +37,9 @@ function itemchest_reset(_ctx) {
     var _rt = itemchest_rt();
     _rt.watch = undefined;
     _rt.watched = undefined;
+    _rt.found = undefined;
+    _rt.unfound = [];
+    _rt.museum = undefined;
     _rt.page = "";
     _rt.book = undefined;
     _rt.button = undefined;
@@ -39,6 +47,7 @@ function itemchest_reset(_ctx) {
 }
 
 // Settings live in mod_data/itemchest/itemchest.json
+// only_found_items: the chest only holds what you've found yourself
 function itemchest_cfg() {
     var _rt = itemchest_rt();
     if (_rt.cfg != undefined) { return _rt.cfg; }
@@ -46,6 +55,7 @@ function itemchest_cfg() {
     _rt.cfg = {
         chest_key: (is_string(_k) && mmapi_hotkey_binding_from_name(_k) != undefined) ? _k : "I",
         show_button: mmapi_config_bool(_src, "show_button", true),
+        only_found_items: mmapi_config_bool(_src, "only_found_items", false),
     };
     mmapi_config_write(ITEMCHEST_NAME, 1, _rt.cfg);
     return _rt.cfg;
@@ -56,7 +66,8 @@ function itemchest_cfg() {
 // and festival items, songs, keepsakes), what turns into gold or surprises, and a few stand-ins.
 function itemchest_never(_id) {
     static _names = ["perpetual_soup_pot", "mist_held_item", "unknown_item", "fake_essence", "world_fountain", "dungeon_fountain_health", "dungeon_fountain_stamina",
-        "balors_crate", "clay_key", "dragonsworn_helmet", "dragonsworn_greaves", "dragonsworn_chest_and_pants", "ruins_tablet_rubbing", "ryis_lumber", "unusual_seed", "lurid_colored_drink", "confiscated_coffee"];
+        "balors_crate", "clay_key", "dragonsworn_helmet", "dragonsworn_greaves", "dragonsworn_chest_and_pants", "ruins_tablet_rubbing", "ryis_lumber", "unusual_seed", "lurid_colored_drink", "confiscated_coffee",
+        "stinky_stamina_potion", "soup_of_the_day", "soup_of_the_day_gold", "harvest_day_pie", "horse_potion"];
     var _p = ITEM_PROTOTYPES[_id];
     if (_p == undefined || _p.icon_sprite == undefined || _p.soulbind != undefined || _p.set_unlock != undefined) { return true; }
     switch (_p.use) {
@@ -71,7 +82,7 @@ function itemchest_never(_id) {
 function itemchest_index() {
     var _rt = itemchest_rt();
     if (_rt.index != undefined) { return _rt.index; }
-    var _cats = [], _by = {}, _of = array_create(ItemId.LEN, undefined), _src = fiddle_get("ui/menus/sub_menus/almanac/categories");
+    var _cats = [], _by = {}, _of = array_create(ItemId.LEN, undefined), _kin = {}, _src = fiddle_get("ui/menus/sub_menus/almanac/categories");
     var _add = function(_cats, _by, _key, _name, _icon) { _by[$ _key] = { key: _key, name: _name, icon: _icon, ids: [] }; array_push(_cats, _by[$ _key]); };
     _add(_cats, _by, "materials", "misc_local/materials", string_to_asset("spr_ui_journal_almanac_icon_materials"));
     _add(_cats, _by, "seeds", undefined, string_to_asset("spr_ui_item_bagseed_turnip_icon"));
@@ -83,8 +94,11 @@ function itemchest_index() {
     _add(_cats, _by, "equipment", "misc_local/equipment", string_to_asset("spr_ui_item_equipment_copper_helmet"));
     _add(_cats, _by, "other", "misc_local/other", string_to_asset("spr_ui_item_wooden_chest"));
     for (var _id = 0; _id < ItemId.LEN; _id++) {
-        if (itemchest_never(_id)) { continue; }
         var _p = ITEM_PROTOTYPES[_id], _k = undefined;
+        if (_p == undefined) { continue; }
+        if (_kin[$ _p.recipe_key] == undefined) { _kin[$ _p.recipe_key] = []; }
+        array_push(_kin[$ _p.recipe_key], _id);
+        if (itemchest_never(_id)) { continue; }
         if (_p.tags.contains("material")) { _k = "materials"; }
         else if (matches(_p.use, ItemUse.PlantSeed, ItemUse.PlantSapling, ItemUse.PlantGrass)) { _k = "seeds"; }
         else if (matches(_p.use, ItemUse.UseTool, ItemUse.Attack) || _p.tags.contains("armor")) { _k = "equipment"; }
@@ -99,7 +113,7 @@ function itemchest_index() {
         _of[_id] = _k;
         array_push(_by[$ _k].ids, _id);
     }
-    _rt.index = { cats: _cats, of: _of };
+    _rt.index = { cats: _cats, of: _of, kin: _kin };
     return _rt.index;
 }
 // Taliferro's cooking challenges ask for one dish each. You cook that one yourself: it joins the chest
@@ -120,8 +134,71 @@ function itemchest_challenge_open(_id) {
     return _q != undefined && !QUEST_LOG.completed.contains(_q);
 }
 function itemchest_has(_id) {
-    return ARI.items_acquired[_id] && itemchest_index().of[_id] != undefined && !itemchest_challenge_open(_id);
+    return itemchest_index().of[_id] != undefined && !itemchest_challenge_open(_id) && (!itemchest_cfg().only_found_items || itemchest_is_found(_id));
 }
+
+// ---- found or not ----
+// The game notes an item, and all its colours with it, as soon as one is in your bag. The mod keeps its own
+// list, fed only by items without the mark, and takes the note back when it came from a copy.
+function itemchest_found_list() {
+    var _rt = itemchest_rt();
+    if (_rt.found == undefined) {
+        _rt.found = array_create(ItemId.LEN, false);
+        for (var _i = 0; _i < ItemId.LEN; _i++) { _rt.found[_i] = ARI.items_acquired[_i] == true; }
+    }
+    return _rt.found;
+}
+function itemchest_is_found(_id) { return itemchest_found_list()[_id]; }
+function itemchest_seen(_item) {
+    var _rt = itemchest_rt(), _id = _item.item_id, _f = itemchest_found_list();
+    if (_f[_id]) { return; }
+    if (itemchest_is_copy(_item)) {
+        if (!array_contains(_rt.unfound, _id)) { array_push(_rt.unfound, _id); }
+        return;
+    }
+    var _kin = itemchest_index().kin[$ _item.prototype.recipe_key];
+    for (var _i = 0; _i < array_length(_kin); _i++) { _f[_kin[_i]] = true; }
+}
+function itemchest_unnote() {
+    var _l = itemchest_rt().unfound, _f = itemchest_found_list();
+    for (var _i = array_length(_l) - 1; _i >= 0; _i--) {
+        var _id = _l[_i];
+        if (_f[_id]) { array_delete(_l, _i, 1); continue; }
+        if (!ARI.items_acquired[_id]) { continue; }
+        var _kin = itemchest_index().kin[$ ITEM_PROTOTYPES[_id].recipe_key];
+        for (var _j = 0; _j < array_length(_kin); _j++) {
+            ARI.items_acquired[_kin[_j]] = false;
+            if (itemchest_in_almanac(_kin[_j])) { ARI.almanac_items_remaining.insert(string(_kin[_j])); }
+        }
+    }
+}
+function itemchest_in_almanac(_id) {
+    static _tags = undefined;
+    if (_tags == undefined) {
+        var _t = [], _src = fiddle_get("ui/menus/sub_menus/almanac/categories");
+        for (var _i = 0; _i < array_length(_src); _i++) { _t = array_concat(_t, _src[_i].tags); }
+        _tags = _t;
+    }
+    for (var _i = 0; _i < array_length(_tags); _i++) { if (ITEM_PROTOTYPES[_id].tags.contains(_tags[_i])) { return true; } }
+    return false;
+}
+// A save must never hold a note that came from a copy.
+function itemchest_on_saving(_ctx) {
+    if (ARI == undefined || ARI.inventory == undefined || STORAGE_NODES == undefined) { return; }
+    itemchest_look();
+    itemchest_unnote();
+}
+// The museum's donation window allows one of everything it's missing. Things you haven't found stay in your bag.
+function itemchest_museum() {
+    var _rt = itemchest_rt(), _m = ANCHOR.get_menu(Menu.Storage);
+    if (_m == undefined) { _rt.museum = undefined; return; }
+    if (_rt.museum == _m || _m[$ "left"] == undefined) { return; }
+    _rt.museum = _m;
+    var _max = _m.left.maximum_item_counts, _f = itemchest_found_list();
+    for (var _i = 0; _i < ItemId.LEN; _i++) { if (_max[_i] != (MUSEUM_DATA.museum_items[_i] && !MUSEUM_PROGRESS[_i] ? 1 : 0)) { return; } }
+    for (var _i = 0; _i < ItemId.LEN; _i++) { if (!_f[_i]) { _max[_i] = 0; } }
+}
+function itemchest_museum_wants(_id) { return MUSEUM_DATA.museum_items[_id] && !MUSEUM_PROGRESS[_id] && !itemchest_is_found(_id); }
 // What you can take from a category, by name.
 function itemchest_open_ids(_cat) {
     var _o = [];
@@ -163,6 +240,7 @@ function itemchest_make(_id) {
 // Hands over up to _n, never more than one stack and never more than fits. Returns how many.
 function itemchest_take(_id, _n) {
     if (!itemchest_has(_id)) { return 0; }
+    itemchest_look();                                                // your own finds come first
     var _item = itemchest_make(_id), _left = min(_n, _item.prototype.max_stack, ARI.inventory.room_for_item(_item)), _got = 0;
     while (_left > 0) {
         // slot by slot, so two slots never share one item
@@ -192,6 +270,29 @@ function itemchest_dress_all(_inv) {
     for (var _i = 0, _n = _inv.size(); _i < _n; _i++) { var _s = _inv.slot(_i); if (itemchest_is_copy(_s.item)) { itemchest_dress(_s.item); } }
 }
 
+// What changed in your bags: finds are noted, copies get their rules back.
+function itemchest_look() {
+    var _rt = itemchest_rt(), _b = itemchest_bags(), _same = _rt.watched != undefined && array_length(_rt.watched) == array_length(_b);
+    for (var _i = 0; _i < array_length(_b) && _same; _i++) { _same = _rt.watched[_i] == _b[_i]; }
+    if (!_same) {
+        _rt.watched = _b;
+        _rt.watch = [];
+        for (var _i = 0; _i < array_length(_b); _i++) {
+            array_push(_rt.watch, new InventorySubscriber(_b[_i]));
+            for (var _j = 0, _n = _b[_i].size(); _j < _n; _j++) { itemchest_look_at(_b[_i].slot(_j)); }
+        }
+    }
+    for (var _i = 0; _i < array_length(_rt.watch); _i++) {
+        var _up = _rt.watch[_i].pull();
+        for (var _j = 0, _n = _up.count(); _j < _n; _j++) { itemchest_look_at(_up.get(_j)); }
+    }
+}
+function itemchest_look_at(_slot) {
+    if (_slot.item == undefined || _slot.count <= 0) { return; }
+    itemchest_seen(_slot.item);
+    if (itemchest_is_copy(_slot.item)) { itemchest_dress(_slot.item); }
+}
+
 // ---- every frame ----
 function itemchest_tick() {
     var _rt = itemchest_rt();
@@ -201,13 +302,9 @@ function itemchest_tick() {
         if (_b != undefined) { mmapi_hotkey_register_binding(_b, itemchest_key); }
     }
     if (!instance_exists(Game) || ARI == undefined || ARI.inventory == undefined) { return; }
-    if (_rt.watched != ARI.inventory) {
-        _rt.watched = ARI.inventory;
-        _rt.watch = new InventorySubscriber(ARI.inventory);
-        itemchest_dress_all(ARI.inventory);
-    }
-    var _up = _rt.watch.pull();
-    for (var _i = 0, _n = _up.count(); _i < _n; _i++) { var _s = _up.get(_i); if (itemchest_is_copy(_s.item)) { itemchest_dress(_s.item); } }
+    itemchest_look();
+    itemchest_unnote();
+    itemchest_museum();
     // Bedtime: the game empties the shipping bins a few seconds after this is set.
     if ((ARI.end_of_day_status != undefined || ANCHOR.get_menu(Menu.Eod) != undefined) && STORAGE_NODES != undefined) {
         var _bins = shipping_bins();

@@ -121,7 +121,7 @@ function itemchest_page() constructor {
         self.grid = create_scroller(_body, Vec2(-1, _top), Vec2(_body.get_width() + 3 - SCROLLBAR_WIDTH, _body.get_height() - _top)).subscribe_to_pilot(self.right_pilot);
         var _w = self.grid.canvas.get_width();
         if (_n == 0) {
-            var _t = array_length(itemchest_index().cats) > 0 && self.name != ANCHOR.wrap_for_local("Items") ? "Nothing you've found has that in its name." : "Pick something up once, and you can take more of it here.";
+            var _t = array_length(itemchest_index().cats) > 0 && self.name != ANCHOR.wrap_for_local("Items") ? "Nothing in here has that in its name." : "Pick something up once, and you can take more of it here.";
             self.put(self.grid.new_element(ANCHOR.text_height(_t, _w - 10, undefined, undefined, true) + 9), _t, 5, 4, _w - 10, CommonLutIndex.Standard);
             return;
         }
@@ -150,7 +150,8 @@ function itemchest_page() constructor {
     static take = function(_id) {
         var _got = itemchest_take(_id, itemchest_rt().amount);
         if (_got == 0) { TANGO.play("SoundEffects/UI/UIUnableToInteract"); self.heading(ANCHOR.wrap_for_local("Your bags are full"), CommonLutIndex.Red); return; }
-        self.heading(self.name, CommonLutIndex.Header);
+        if (itemchest_museum_wants(_id)) { self.heading(ANCHOR.wrap_for_local("Not for the museum yet"), CommonLutIndex.Header); }
+        else { self.heading(self.name, CommonLutIndex.Header); }
         for (var _i = 0; _i < array_length(self.icons); _i++) { var _x = self.icons[_i]; if (_x.id == _id) { _x.node.set_to_item(_x.item, itemchest_held(_id)); } }
     };
 }
