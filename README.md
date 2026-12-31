@@ -25,7 +25,7 @@ Left out on purpose:
 Copies from the chest are marked, and they don't stack with your own.
 
 - They sell for 0. The gold you've earned and your town rank only grow from your own things. They do count for requests that ask you to ship something.
-- Essence stones from the chest work for crafting, but can't be turned into essence.
+- Essence stones from the chest give their essence, but it doesn't add to the total for the Essential Essence achievement.
 - Taking something isn't finding it. The almanac still waits until you get one yourself, and so do requests that only appear once you've found something.
 - The museum doesn't accept copies of things you haven't found yet. Once you've found one yourself, copies are fine.
 

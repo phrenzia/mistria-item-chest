@@ -224,13 +224,28 @@ function itemchest_find(_text) {
 
 // ---- copies ----
 function itemchest_worth_nothing() { return 0; }
-function itemchest_cannot_use() { return false; }
 function itemchest_is_copy(_item) { return _item != undefined && _item.gold_to_gain == ITEMCHEST_MARK; }
-// The mark is saved, this isn't: no price, and no turning essence stones into essence (that counts as earned).
+// The mark is saved, this isn't: no price.
 function itemchest_dress(_item) {
     _item.bin_value = itemchest_worth_nothing;
-    if (_item.prototype.use == ItemUse.CrackEssenceStone) { _item.can_use = itemchest_cannot_use; }
     return _item;
+}
+// An essence stone from the chest gives its essence, but that isn't essence you've earned: the total for the
+// achievement stays where it was. The game asks here right before it adds the amount to both.
+function itemchest_essence(_n, _ctx) {
+    if (!(_n > 0) || !instance_exists(obj_ari) || obj_ari.fsm.current_state_id() != PlayerState.HoldToUse) { return undefined; }
+    var _s = obj_ari.fsm.state, _item = _s[$ "live_item"];
+    if (_item == undefined || _item.prototype.use != ItemUse.CrackEssenceStone || !itemchest_is_copy(_item)) { return undefined; }
+    // not the essence you happen to pick up while you hold the stone
+    if (_s[$ "did_action"] != false || _s[$ "internal_state"] != HoldToUseStatus.Animate || _n != itemchest_stone_worth(_item)) { return undefined; }
+    TALLIES.gross_essence -= _n;
+    GAME_STATS.gross_essence -= _n;
+    return undefined;
+}
+function itemchest_stone_worth(_item) {
+    var _l = _item.prototype.recipe.components;
+    for (var _i = 0, _n = _l.count(); _i < _n; _i++) { if (_l.get(_i).type == RecipeComponentType.Essence) { return _l.get(_i).count; } }
+    return 0;
 }
 function itemchest_make(_id) {
     var _item = new LiveItem(_id);
